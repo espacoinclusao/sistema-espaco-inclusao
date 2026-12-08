@@ -478,23 +478,56 @@ async function pagePaciente(){
   <div class="card"><h3>Atendimentos</h3>${appts.length?appts.slice(0,15).map(a=>apptItem(a,contact)).join(""):'<p class="mut">Sem atendimentos.</p>'}</div>`);
   $("#back").onclick=()=>{state.patientId=null;state.folder=null;render();};
   const ep=$("#edit-pat"); if(ep) ep.onclick=()=>patientForm(p);
-  document.querySelectorAll("[data-folder]").forEach(b=>b.onclick=()=>{state.folder=b.dataset.folder;render();});
+  document.querySelectorAll("[data-folder]").forEach(b=>b.onclick=async()=>{state.folder=b.dataset.folder;await render();
+    document.getElementById("folder-card")?.scrollIntoView({behavior:"smooth",block:"start"});});
   const pr=$("#pdf-record"); if(pr) pr.onclick=()=>printRecord(p,false);
   const pf=$("#pdf-family"); if(pf) pf.onclick=()=>printRecord(p,true);
   await bindApptButtons(appts);
   bindFolder(p,folders.find(f=>f.name===state.folder));
 }
+const normSpec=s=>String(s||"").trim().toLowerCase();
+const evoDate=e=>String(e.session_date||e.created_at||"").slice(0,10);
+function drawEvoChart(chart,evos){
+  const ctx=chart.getContext("2d"); ctx.clearRect(0,0,800,220);
+  ctx.font="15px system-ui,sans-serif";
+  ctx.strokeStyle="#dbeafe"; ctx.lineWidth=1;
+  for(let i=1;i<=5;i++){const y=185-(i-1)*40;ctx.beginPath();ctx.moveTo(45,y);ctx.lineTo(775,y);ctx.stroke();ctx.fillStyle="#64748b";ctx.fillText(String(i),18,y+5);}
+  if(!evos.length){ctx.fillStyle="#64748b";ctx.font="17px system-ui,sans-serif";ctx.fillText("Sem evoluções para graficar.",70,110);return;}
+  const pts=evos.map((e,i)=>({e,
+    x:evos.length===1?410:70+i*(680/(evos.length-1)),
+    y:185-((Math.min(5,Math.max(1,+e.level||3)))-1)*40}));
+  if(pts.length>1){ctx.strokeStyle="#0A369D";ctx.lineWidth=3;ctx.beginPath();
+    pts.forEach((pt,i)=>i?ctx.lineTo(pt.x,pt.y):ctx.moveTo(pt.x,pt.y));ctx.stroke();}
+  pts.forEach(pt=>{
+    ctx.fillStyle="#f59e0b";ctx.strokeStyle="#0A369D";ctx.lineWidth=2;
+    ctx.beginPath();ctx.arc(pt.x,pt.y,8,0,Math.PI*2);ctx.fill();ctx.stroke();
+    ctx.fillStyle="#04133a";ctx.font="bold 15px system-ui,sans-serif";ctx.textAlign="center";
+    ctx.fillText(`${fmtDate(evoDate(pt.e))} • Nível ${pt.e.level}/5`,pt.x,Math.max(18,pt.y-16));
+    ctx.textAlign="left";
+  });
+}
 async function folderSection(p,acc){
   const spec=state.folder, tab=state.folderTab;
-  const evos=(await list("evolutions",{patient_id:p.id})).filter(e=>e.specialty===spec)
-    .sort((a,b)=>a.session_date.localeCompare(b.session_date));
+  const evos=(await list("evolutions",{patient_id:p.id})).filter(e=>normSpec(e.specialty)===normSpec(spec))
+    .sort((a,b)=>evoDate(a).localeCompare(evoDate(b)));
+  state._folderEvos=evos;
   const addenda=await list("evolution_addenda");
   const anams=(await list("anamneses",{patient_id:p.id})).filter(a=>a.specialty===spec)
     .sort((a,b)=>b.assessment_date.localeCompare(a.assessment_date));
   const plans=(await list("therapy_plans",{patient_id:p.id})).filter(x=>x.specialty===spec);
   let body="";
   if(tab==="evolucao"){
-    body=`${acc?.write?`<form id="evo-form"><h3>Lançar evolução diária — ${esc(spec)}</h3>
+    // Histórico e gráfico PRIMEIRO: a gestora abre a pasta para ver o que já
+    // foi evoluído; o formulário longo de lançamento fica depois, senão o
+    // histórico some abaixo da tela no celular.
+    body=`<h3>Gráfico de evolução</h3><canvas class="chart" id="evo-chart" width="800" height="220"></canvas>
+      <h3>Evoluções assinadas (${evos.length})</h3>
+      ${evos.slice().reverse().map(e=>`<div class="item"><b>${fmtDate(evoDate(e))} • Nível ${e.level}/5</b>
+        <span class="badge ok">assinada por ${esc(profName(e.professional_id))}</span>
+        ${EVOLUTION_FIELDS.map(([k,l])=>`<p><b>${l}:</b> ${esc(e[k])}</p>`).join("")}
+        ${addenda.filter(a=>a.evolution_id===e.id).map(a=>`<p class="mut"><b>Adendo</b> (${esc(profName(a.author_id))}, ${new Date(a.created_at).toLocaleString("pt-BR")}): ${esc(a.text)}<br>Justificativa: ${esc(a.justification)}</p>`).join("")}
+        ${acc?.write?`<button class="btn ghost small" data-addendum="${e.id}">Adicionar adendo justificado</button>`:""}</div>`).join("")||'<p class="mut">Nenhuma evolução ainda nesta pasta.</p>'}
+      ${acc?.write?`<form id="evo-form" style="margin-top:1.2rem"><h3>Lançar evolução diária — ${esc(spec)}</h3>
       <p class="mut">Após assinar, a evolução fica <b>bloqueada</b>: não pode ser alterada nem apagada. Correções só por adendo justificado.</p>
       <div class="grid c2"><div><label>Data</label><input name="session_date" type="date" required value="${state.pendingApptDate||today()}"></div>
       <div><label>Nível de evolução / engajamento</label><select name="level">
@@ -502,14 +535,7 @@ async function folderSection(p,acc){
         <option value="3" selected>3 - Participação regular / Em evolução</option><option value="4">4 - Boa resposta e engajamento</option>
         <option value="5">5 - Excelente evolução / Meta atingida</option></select></div></div>
       ${EVOLUTION_FIELDS.map(([k,l])=>`<label>${l} *</label><textarea name="${k}" required></textarea>`).join("")}
-      <button class="btn green block">✍️ Assinar e salvar evolução</button></form>`:'<p class="mut">Pasta em somente leitura para o seu perfil.</p>'}
-      <h3 style="margin-top:1.2rem">Gráfico de evolução</h3><canvas class="chart" id="evo-chart" width="800" height="220"></canvas>
-      <h3>Evoluções assinadas (${evos.length})</h3>
-      ${evos.slice().reverse().map(e=>`<div class="item"><b>${fmtDate(e.session_date)} • Nível ${e.level}/5</b>
-        <span class="badge ok">assinada por ${esc(profName(e.professional_id))}</span>
-        ${EVOLUTION_FIELDS.map(([k,l])=>`<p><b>${l}:</b> ${esc(e[k])}</p>`).join("")}
-        ${addenda.filter(a=>a.evolution_id===e.id).map(a=>`<p class="mut"><b>Adendo</b> (${esc(profName(a.author_id))}, ${new Date(a.created_at).toLocaleString("pt-BR")}): ${esc(a.text)}<br>Justificativa: ${esc(a.justification)}</p>`).join("")}
-        ${acc?.write?`<button class="btn ghost small" data-addendum="${e.id}">Adicionar adendo justificado</button>`:""}</div>`).join("")||'<p class="mut">Nenhuma evolução ainda.</p>'}`;
+      <button class="btn green block">✍️ Assinar e salvar evolução</button></form>`:'<p class="mut">Pasta em somente leitura para o seu perfil.</p>'}`;
   }
   if(tab==="anamnese"){
     const fields=ANAMNESIS_FIELDS[spec]||[];
@@ -537,23 +563,20 @@ async function folderSection(p,acc){
         <p><b>Metas:</b> ${esc(x.goals)}</p><p><b>Estratégias:</b> ${esc(x.strategies)}</p>
         <p class="mut">${esc((x.week_days||[]).join(", "))} ${esc(x.frequency||"")}</p></div>`).join("")||'<p class="mut">Nenhum plano ainda.</p>'}`;
   }
-  return `<div class="card"><h2>📁 Pasta ${esc(spec)}</h2>
+  return `<div class="card" id="folder-card"><h2>📁 Pasta ${esc(spec)}</h2>
     <div class="tabs">${[["evolucao","Evolução diária"],["anamnese","Anamnese"],["plano","Plano terapêutico"]]
       .map(([id,l])=>`<button data-tab="${id}" class="${tab===id?"on":""}">${l}</button>`).join("")}</div>${body}</div>`;
 }
 function bindFolder(p,acc){
   document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{state.folderTab=b.dataset.tab;render();});
   const chart=$("#evo-chart");
-  if(chart) list("evolutions",{patient_id:p.id}).then(all=>{
-    const evos=all.filter(e=>e.specialty===state.folder).sort((a,b)=>a.session_date.localeCompare(b.session_date));
-    const ctx=chart.getContext("2d"); ctx.clearRect(0,0,800,220);
-    ctx.strokeStyle="#dbeafe"; for(let i=1;i<=5;i++){const y=200-(i-1)*45;ctx.beginPath();ctx.moveTo(40,y);ctx.lineTo(780,y);ctx.stroke();ctx.fillStyle="#64748b";ctx.fillText(i,15,y+4);}
-    if(!evos.length){ctx.fillStyle="#64748b";ctx.fillText("Sem evoluções para graficar.",60,110);return;}
-    ctx.strokeStyle="#0A369D";ctx.lineWidth=3;ctx.beginPath();
-    evos.forEach((e,i)=>{const x=60+i*(700/Math.max(1,evos.length-1||1)),y=200-(e.level-1)*45;
-      i?ctx.lineTo(x,y):ctx.moveTo(x,y);ctx.fillStyle="#f59e0b";ctx.beginPath();ctx.arc(x,y,6,0,7);ctx.fill();ctx.beginPath();});
-    ctx.stroke();
-  });
+  if(chart){
+    if(Array.isArray(state._folderEvos)) drawEvoChart(chart,state._folderEvos);
+    else list("evolutions",{patient_id:p.id}).then(all=>{
+      drawEvoChart(chart,all.filter(e=>normSpec(e.specialty)===normSpec(state.folder))
+        .sort((a,b)=>evoDate(a).localeCompare(evoDate(b))));
+    }).catch(()=>drawEvoChart(chart,[]));
+  }
   const ef=$("#evo-form");
   if(ef) ef.onsubmit=async e=>{e.preventDefault();
     if(!confirm("Assinar esta evolução? Depois ela não poderá ser alterada nem apagada."))return;
