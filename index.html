@@ -444,9 +444,12 @@ async function folderAccess(patientId){
   if(isGestora()) return FOLDERS.map(f=>({name:f,write:true}));
   if(state.me.role!=="terapeuta") return [];
   const shares=await list("clinical_shares",{patient_id:patientId});
+  const links=await list("patient_professionals",{patient_id:patientId});
+  const mine=new Set(links.filter(l=>l.profile_id===state.me.id).map(l=>l.specialty));
+  if(state.me.specialty) mine.add(state.me.specialty);
   return FOLDERS.map(f=>({name:f,
-    write:f===state.me.specialty,
-    read:f===state.me.specialty||shares.some(s=>s.specialty===f&&s.to_profile===state.me.id&&(!s.expires_at||new Date(s.expires_at)>new Date()))}))
+    write:mine.has(f),
+    read:mine.has(f)||shares.some(s=>s.specialty===f&&s.to_profile===state.me.id&&(!s.expires_at||new Date(s.expires_at)>new Date()))}))
     .filter(f=>f.read||f.write);
 }
 async function pagePaciente(){
@@ -461,6 +464,8 @@ async function pagePaciente(){
   let folderHtml="";
   if(state.folder && folders.some(f=>f.name===state.folder))
     folderHtml=await folderSection(p,folders.find(f=>f.name===state.folder));
+  else if(state.folder)
+    folderHtml=`<div class="card" id="folder-card"><h2>📁 Pasta ${esc(state.folder)}</h2><p class="mut">Esta pasta não está liberada para o seu perfil neste paciente. Fale com a gestora para liberar o vínculo.</p></div>`;
   shell(`<button class="btn ghost small" id="back">← Voltar</button>
   <div class="card" style="margin-top:.7rem"><div class="row between"><h2>${esc(p.full_name)}</h2>
     <div class="row">${canAdmin()?'<button class="btn ghost small" id="edit-pat">Editar cadastro</button>':""}
@@ -568,7 +573,7 @@ async function folderSection(p,acc){
       .map(([id,l])=>`<button data-tab="${id}" class="${tab===id?"on":""}">${l}</button>`).join("")}</div>${body}</div>`;
 }
 function bindFolder(p,acc){
-  document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{state.folderTab=b.dataset.tab;render();});
+  document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=async()=>{state.folderTab=b.dataset.tab;await render();document.getElementById("folder-card")?.scrollIntoView({behavior:"smooth",block:"start"});});
   const chart=$("#evo-chart");
   if(chart){
     if(Array.isArray(state._folderEvos)) drawEvoChart(chart,state._folderEvos);
