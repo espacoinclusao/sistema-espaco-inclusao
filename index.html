@@ -289,7 +289,7 @@ function apptItem(a, contact){
     <div class="row" style="margin-top:.5rem">
       ${wa&&canAdmin()?`<a class="btn green small" target="_blank" rel="noopener" href="${wa}">WhatsApp</a>`:""}
       ${a.status==="Agendado"?`<button class="btn ghost small" data-confirm="${a.id}">Confirmar</button>`:""}
-      ${!["Faltou","Cancelado"].includes(a.status)?`<button class="btn small" data-finish="${a.id}">${a.status==="Realizado"?"Evolução (aberta até salvar)":"Atendido → evolução"}</button>`:""}
+      ${!["Faltou","Cancelado"].includes(a.status)?`<button class="btn small" data-finish="${a.id}">${a.status==="Realizado"?"Abrir evolução":"Atendido → evolução"}</button>`:""}
       ${canAdmin()?`<button class="btn ghost small" data-edit-appt="${a.id}">Editar</button><button class="btn red small" data-del-appt="${a.id}">Excluir</button>`:""}
     </div></div>`;
 }
@@ -304,7 +304,7 @@ async function bindApptButtons(appts){
     // terapeuta salvar a evolução. Só então vira Realizado (ver evo-form).
     // Se a gestora já marcou Realizado para pagamento, o botão continua
     // aparecendo para a evolução ainda poder ser escrita.
-    state.patientId=a.patient_id; state.folder=a.specialty; state.folderTab="evolucao"; state.pendingAppt=a.id; state.pendingApptDate=a.date; render();
+    state.patientId=a.patient_id; state.folder=a.specialty; state.folderTab="evolucao"; state.pendingAppt=a.id; state.pendingApptDate=a.date; await render(); (document.getElementById("evo-form")||document.getElementById("folder-card"))?.scrollIntoView({behavior:"smooth",block:"start"});
   });
   return contacts;
 }
