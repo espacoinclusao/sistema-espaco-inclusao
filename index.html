@@ -517,8 +517,13 @@ async function folderSection(p,acc){
     .sort((a,b)=>evoDate(a).localeCompare(evoDate(b)));
   state._folderEvos=evos;
   const addenda=await list("evolution_addenda");
-  const anams=(await list("anamneses",{patient_id:p.id})).filter(a=>a.specialty===spec)
-    .sort((a,b)=>b.assessment_date.localeCompare(a.assessment_date));
+  const anams=(await list("anamneses",{patient_id:p.id})).filter(a=>normSpec(a.specialty)===normSpec(spec))
+    .sort((a,b)=>String(b.assessment_date).localeCompare(String(a.assessment_date)));
+  // Pasta Neuropsicologia: o laudo (registro de anamnese com arquivos no
+  // bucket privado) aparece NO TOPO, antes das abas. A pasta abre na aba
+  // "Evolução diária"; sem isto a gestora via só "Evoluções assinadas (0)"
+  // e o formulário, e não encontrava o laudo nem os botões de baixar.
+  const laudoHtml=(normSpec(spec)==="neuropsicologia"&&canNeuro())?neuroLaudoHtml(anams):"";
   const plans=(await list("therapy_plans",{patient_id:p.id})).filter(x=>x.specialty===spec);
   let body="";
   if(tab==="evolucao"){
@@ -544,15 +549,24 @@ async function folderSection(p,acc){
   }
   if(tab==="anamnese"){
     const fields=ANAMNESIS_FIELDS[spec]||[];
-    body=`${acc?.write?`<form id="anam-form"><h3>Ficha de anamnese — ${esc(spec)}</h3>
+    // Salvas PRIMEIRO, formulário depois: quem abre a aba quer ler o que já
+    // existe (ex.: laudo da Neuropsicologia), não rolar um formulário longo.
+    body=`<h3>Anamneses salvas (${anams.length})</h3>
+      ${anams.map(a=>{const files=(normSpec(spec)==="neuropsicologia"&&canNeuro())?neuroFiles(a):[];
+        const known=new Set(fields.map(([k])=>k));
+        const extra=Object.entries(a.answers||{}).filter(([k,v])=>!known.has(k)&&!(k==="arquivos"&&files.length)&&v!=null&&v!=="");
+        return `<div class="item"><b>${fmtDate(a.assessment_date)}</b> — ${esc(profName(a.professional_id))}
+        ${files.length?`<div class="row" style="margin:.6rem 0;gap:.6rem">${files.map(f=>`<button class="btn ${/\.pdf$/i.test(f.path)?"green":""}" style="font-size:1.05rem;padding:.85rem 1.3rem" data-neuro-download="${esc(f.path)}" data-neuro-name="${esc(f.name)}">⬇ ${esc(f.label)}</button>`).join("")}</div>`:""}
+        ${fields.map(([k,l])=>a.answers?.[k]?`<p><b>${esc(l)}:</b> ${esc(a.answers[k])}</p>`:"").join("")}
+        ${extra.map(([k,v])=>{const txt=Array.isArray(v)?v.join(", "):String(v);
+          return txt.length>600?`<details style="margin:.4rem 0"><summary><b>${esc(k)}</b> (toque para ler o texto completo)</summary><p style="white-space:pre-wrap">${esc(txt)}</p></details>`
+            :`<p><b>${esc(k)}:</b> ${esc(txt)}</p>`;}).join("")}
+        <p><b>Observações gerais:</b> ${esc(a.general_notes||"")}</p></div>`;}).join("")||'<p class="mut">Nenhuma anamnese ainda.</p>'}
+      ${acc?.write?`<form id="anam-form" style="margin-top:1.2rem"><h3>Ficha de anamnese — ${esc(spec)}</h3>
       <label>Data da avaliação / anamnese *</label><input name="assessment_date" type="date" required value="${today()}">
       ${fields.map(([k,l,optional],i)=>`<label>${i+1}. ${esc(l)}${optional?"":" *"}</label><textarea name="ans_${k}"${optional?"":" required"}></textarea>`).join("")}
       <label>Observações gerais e histórico familiar *</label><textarea name="general_notes" required></textarea>
-      <button class="btn block">Salvar ficha de anamnese</button></form>`:'<p class="mut">Somente leitura.</p>'}
-      <h3 style="margin-top:1.2rem">Anamneses salvas (${anams.length})</h3>
-      ${anams.map(a=>`<div class="item"><b>${fmtDate(a.assessment_date)}</b> — ${esc(profName(a.professional_id))}
-        ${fields.map(([k,l])=>`<p><b>${esc(l)}:</b> ${esc(a.answers?.[k]||"")}</p>`).join("")}
-        <p><b>Observações gerais:</b> ${esc(a.general_notes||"")}</p></div>`).join("")||'<p class="mut">Nenhuma anamnese ainda.</p>'}`;
+      <button class="btn block">Salvar ficha de anamnese</button></form>`:'<p class="mut">Somente leitura.</p>'}`;
   }
   if(tab==="plano"){
     body=`${acc?.write?`<form id="plan-form"><h3>Plano terapêutico — ${esc(spec)}</h3>
@@ -568,11 +582,12 @@ async function folderSection(p,acc){
         <p><b>Metas:</b> ${esc(x.goals)}</p><p><b>Estratégias:</b> ${esc(x.strategies)}</p>
         <p class="mut">${esc((x.week_days||[]).join(", "))} ${esc(x.frequency||"")}</p></div>`).join("")||'<p class="mut">Nenhum plano ainda.</p>'}`;
   }
-  return `<div class="card" id="folder-card"><h2>📁 Pasta ${esc(spec)}</h2>
+  return `<div class="card" id="folder-card"><h2>📁 Pasta ${esc(spec)}</h2>${laudoHtml}
     <div class="tabs">${[["evolucao","Evolução diária"],["anamnese","Anamnese"],["plano","Plano terapêutico"]]
       .map(([id,l])=>`<button data-tab="${id}" class="${tab===id?"on":""}">${l}</button>`).join("")}</div>${body}</div>`;
 }
 function bindFolder(p,acc){
+  document.querySelectorAll("[data-neuro-download]").forEach(b=>b.onclick=()=>downloadNeuroFile(b.dataset.neuroDownload,b.dataset.neuroName));
   document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=async()=>{state.folderTab=b.dataset.tab;await render();document.getElementById("folder-card")?.scrollIntoView({behavior:"smooth",block:"start"});});
   const chart=$("#evo-chart");
   if(chart){
@@ -637,6 +652,22 @@ function neuroFiles(a){
   }
   return out;
 }
+// Cartão de destaque do laudo no topo da pasta Neuropsicologia do paciente,
+// com botões grandes de baixar PDF/Word (gestora e Ana; o bucket privado
+// continua sendo quem controla o acesso de verdade).
+function neuroLaudoHtml(anams){
+  const withFiles=anams.map(a=>({a,files:neuroFiles(a)})).filter(x=>x.files.length);
+  if(!withFiles.length) return "";
+  return `<div style="border:2px solid var(--blue);border-radius:14px;padding:1rem;margin:.6rem 0 1rem;background:#eff6ff">
+    <h3 style="margin:0 0 .4rem">🧠 Laudo de Avaliação Neuropsicológica</h3>
+    ${withFiles.map(({a,files})=>`<div style="margin:.4rem 0">
+      <b>${esc(a.answers?.teste||"Laudo de Avaliação Neuropsicológica")}</b>
+      <div class="mut">${fmtDate(a.assessment_date)} • ${esc(profName(a.professional_id))}</div>
+      <div class="row" style="margin:.6rem 0;gap:.6rem">${files.map(f=>`<button class="btn ${/\.pdf$/i.test(f.path)?"green":""}" style="font-size:1.05rem;padding:.85rem 1.3rem" data-neuro-download="${esc(f.path)}" data-neuro-name="${esc(f.name)}">⬇ ${esc(f.label)}</button>`).join("")}</div>
+    </div>`).join("")}
+    <p class="mut" style="margin:0">Arquivos privados: baixar somente para a gestora e a Ana Beatriz. O texto completo do laudo está na aba Anamnese desta pasta e em Avaliações Neuropsicológicas.</p>
+  </div>`;
+}
 async function downloadNeuroFile(path,name){
   if(isDemo||!sb) return toast("Download disponível somente no sistema publicado.",true);
   if(!canNeuro()) return toast("Acesso restrito à gestora e à Ana Beatriz.",true);
@@ -672,10 +703,13 @@ async function pageNeuropsicologia(){
     <h3 style="margin-top:1rem">Pacientes com avaliação (${new Set(anams.map(a=>a.patient_id)).size})</h3>
     ${[...new Set(anams.map(a=>a.patient_id))].map(id=>`<div class="item"><b>${esc(patName(id))}</b><div class="mut">${anams.filter(a=>a.patient_id===id).length} registro(s) de Neuropsicologia</div></div>`).join("")||'<p class="mut">Nenhum registro ainda.</p>'}
     <h3 style="margin-top:1rem">Anamneses / avaliações do paciente (${mine.length})</h3>
-    ${mine.map(a=>{const files=neuroFiles(a);return `<div class="item"><b>${fmtDate(a.assessment_date)}</b> — ${esc(profName(a.professional_id))}
-      ${Object.entries(a.answers||{}).filter(([k])=>!(k==="arquivos"&&files.length)).map(([k,v])=>`<p><b>${esc(k)}:</b> ${esc(Array.isArray(v)?v.join(", "):v)}</p>`).join("")}
-      ${files.length?`<div class="row" style="margin:.6rem 0">${files.map(f=>`<button class="btn small" data-neuro-download="${esc(f.path)}" data-neuro-name="${esc(f.name)}">⬇ ${esc(f.label)}</button>`).join("")}</div>
+    ${mine.map(a=>{const files=neuroFiles(a);return `<div class="item"><b>${esc(a.answers?.teste||"Avaliação neuropsicológica")}</b>
+      <div class="mut">${fmtDate(a.assessment_date)} • ${esc(profName(a.professional_id))}</div>
+      ${files.length?`<div class="row" style="margin:.6rem 0;gap:.6rem">${files.map(f=>`<button class="btn ${/\.pdf$/i.test(f.path)?"green":""}" style="font-size:1.05rem;padding:.85rem 1.3rem" data-neuro-download="${esc(f.path)}" data-neuro-name="${esc(f.name)}">⬇ ${esc(f.label)}</button>`).join("")}</div>
       <p class="mut">Arquivos privados: download somente para a gestora e a Ana Beatriz.</p>`:""}
+      ${Object.entries(a.answers||{}).filter(([k,v])=>k!=="teste"&&!(k==="arquivos"&&files.length)&&v!=null&&v!=="").map(([k,v])=>{const txt=Array.isArray(v)?v.join(", "):String(v);
+        return txt.length>600?`<details style="margin:.4rem 0"><summary><b>${esc(k)}</b> (toque para ler o texto completo)</summary><p style="white-space:pre-wrap">${esc(txt)}</p></details>`
+          :`<p><b>${esc(k)}:</b> ${esc(txt)}</p>`;}).join("")}
       <p><b>Observações:</b> ${esc(a.general_notes||"")}</p></div>`;}).join("")||'<p class="mut">Nenhuma anamnese de Neuropsicologia para este paciente ainda.</p>'}
     <h3 style="margin-top:1rem">Gráfico de resultados</h3>
     <canvas class="chart" id="neuro-chart" width="800" height="220"></canvas>
