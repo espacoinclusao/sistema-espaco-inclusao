@@ -622,6 +622,37 @@ function bindFolder(p,acc){
       toast("Plano salvo."); render(); }catch(err){toast(err.message,true);} };
 }
 
+// Arquivos do bucket privado "prontuarios" citados em answers.arquivos
+// (ex.: "PDF: prontuarios/<paciente>/neuropsicologia/laudo.pdf") viram
+// botões de download. O acesso continua controlado pela política do
+// bucket: gestora tudo; Ana somente caminhos /neuropsicologia/.
+function neuroFiles(a){
+  const txt=String(a.answers?.arquivos||"");
+  const out=[]; const seen=new Set();
+  for(const m of txt.matchAll(/prontuarios\/([^\s'"]+\.(?:pdf|docx))/gi)){
+    const path=m[1];
+    if(seen.has(path)) continue; seen.add(path);
+    out.push({path,name:path.split("/").pop(),
+      label:/\.pdf$/i.test(path)?"Baixar PDF":"Baixar Word"});
+  }
+  return out;
+}
+async function downloadNeuroFile(path,name){
+  if(isDemo||!sb) return toast("Download disponível somente no sistema publicado.",true);
+  if(!canNeuro()) return toast("Acesso restrito à gestora e à Ana Beatriz.",true);
+  try{
+    const {data,error}=await sb.storage.from("prontuarios").download(path);
+    if(error) throw error;
+    const url=URL.createObjectURL(data);
+    const link=document.createElement("a");
+    link.href=url; link.download=name||path.split("/").pop();
+    document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),4000);
+    await audit("Baixou arquivo neuropsicológico","storage.objects",path,name||"");
+    toast("Download iniciado: "+(name||path.split("/").pop()));
+  }catch(err){ toast("Não foi possível baixar: "+(err.message||err),true); }
+}
+
 async function pageNeuropsicologia(){
   if(!canNeuro()){ shell(`<div class="card"><h2>Avaliações Neuropsicológicas</h2><p class="mut">Acesso restrito à gestora e à psicóloga Ana Beatriz.</p></div>`); return; }
   await loadPatients();
@@ -641,9 +672,11 @@ async function pageNeuropsicologia(){
     <h3 style="margin-top:1rem">Pacientes com avaliação (${new Set(anams.map(a=>a.patient_id)).size})</h3>
     ${[...new Set(anams.map(a=>a.patient_id))].map(id=>`<div class="item"><b>${esc(patName(id))}</b><div class="mut">${anams.filter(a=>a.patient_id===id).length} registro(s) de Neuropsicologia</div></div>`).join("")||'<p class="mut">Nenhum registro ainda.</p>'}
     <h3 style="margin-top:1rem">Anamneses / avaliações do paciente (${mine.length})</h3>
-    ${mine.map(a=>`<div class="item"><b>${fmtDate(a.assessment_date)}</b> — ${esc(profName(a.professional_id))}
-      ${Object.entries(a.answers||{}).map(([k,v])=>`<p><b>${esc(k)}:</b> ${esc(Array.isArray(v)?v.join(", "):v)}</p>`).join("")}
-      <p><b>Observações:</b> ${esc(a.general_notes||"")}</p></div>`).join("")||'<p class="mut">Nenhuma anamnese de Neuropsicologia para este paciente ainda.</p>'}
+    ${mine.map(a=>{const files=neuroFiles(a);return `<div class="item"><b>${fmtDate(a.assessment_date)}</b> — ${esc(profName(a.professional_id))}
+      ${Object.entries(a.answers||{}).filter(([k])=>!(k==="arquivos"&&files.length)).map(([k,v])=>`<p><b>${esc(k)}:</b> ${esc(Array.isArray(v)?v.join(", "):v)}</p>`).join("")}
+      ${files.length?`<div class="row" style="margin:.6rem 0">${files.map(f=>`<button class="btn small" data-neuro-download="${esc(f.path)}" data-neuro-name="${esc(f.name)}">⬇ ${esc(f.label)}</button>`).join("")}</div>
+      <p class="mut">Arquivos privados: download somente para a gestora e a Ana Beatriz.</p>`:""}
+      <p><b>Observações:</b> ${esc(a.general_notes||"")}</p></div>`;}).join("")||'<p class="mut">Nenhuma anamnese de Neuropsicologia para este paciente ainda.</p>'}
     <h3 style="margin-top:1rem">Gráfico de resultados</h3>
     <canvas class="chart" id="neuro-chart" width="800" height="220"></canvas>
     <p class="mut">${chartData.length?chartData.map(x=>`${fmtDate(x.date)} ${esc(x.label)}: ${x.value}`).join(" • "):"Sem resultados numéricos ainda — ao salvar uma correção com resultado, o gráfico aparece aqui."}</p>
@@ -657,6 +690,7 @@ async function pageNeuropsicologia(){
       <button class="btn block">Salvar na pasta de Avaliações Neuropsicológicas</button></form>
   </div>`);
   $("#neuro-patient").onchange=e=>{state.neuroPatientId=e.target.value;render();};
+  document.querySelectorAll("[data-neuro-download]").forEach(b=>b.onclick=()=>downloadNeuroFile(b.dataset.neuroDownload,b.dataset.neuroName));
   const chart=$("#neuro-chart");
   if(chart){ const ctx=chart.getContext("2d"); ctx.clearRect(0,0,800,220);
     if(!chartData.length){ctx.fillStyle="#64748b";ctx.fillText("Sem resultados para graficar ainda.",60,110);}
